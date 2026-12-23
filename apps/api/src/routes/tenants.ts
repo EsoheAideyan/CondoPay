@@ -6,8 +6,10 @@
  */
 
 import { Router } from 'express';
-import { pool } from '../db.js';
+import { pool, withTransaction } from '../db.js';
+import { conflict, notFound } from '../errors.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
+import { IdParamSchema, TenantStatusSchema } from '../validation.js';
 
 const router = Router();
 
@@ -44,17 +46,11 @@ router.get('/', async (_req, res) => {
 });
 
 router.patch('/:id/status', async (req, res) => {
-  const { status } = req.body ?? {};
+  const { id } = IdParamSchema.parse(req.params);
+  const { status } = TenantStatusSchema.parse(req.body);
 
-  if (!['pending', 'active', 'inactive'].includes(status)) {
-    res.status(400).json({ error: 'Invalid status' });
-    return;
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
+  // Any throw inside rolls back (status change + invoice creation are atomic).
+  const result = await withTransaction(async (client) => {
     // Lock the tenant so concurrent approval requests cannot create duplicates.
     const currentResult = await client.query(
       `
@@ -65,20 +61,16 @@ router.patch('/:id/status', async (req, res) => {
       WHERE u.id = $1 AND u.role = 'tenant'
       FOR UPDATE OF u
       `,
-      [req.params.id]
+      [id]
     );
 
     if (currentResult.rows.length === 0) {
-      await client.query('ROLLBACK');
-      res.status(404).json({ error: 'Tenant not found' });
-      return;
+      throw notFound('Tenant not found');
     }
 
     const currentTenant = currentResult.rows[0];
     if (status === 'active' && !currentTenant.lease_id) {
-      await client.query('ROLLBACK');
-      res.status(409).json({ error: 'Tenant needs a lease before approval' });
-      return;
+      throw conflict('Tenant needs a lease before approval');
     }
 
     const { rows } = await client.query(
@@ -88,7 +80,7 @@ router.patch('/:id/status', async (req, res) => {
       WHERE id = $2
       RETURNING id, email, status, first_name, last_name
       `,
-      [status, req.params.id]
+      [status, id]
     );
 
     let invoiceCreated = false;
@@ -120,29 +112,35 @@ router.patch('/:id/status', async (req, res) => {
         )
         RETURNING id
         `,
-        [req.params.id]
+        [id]
       );
       invoiceCreated = invoiceResult.rows.length > 0;
     }
 
-    await client.query('COMMIT');
-    res.json({
-      tenant: {
-        id: rows[0].id,
-        email: rows[0].email,
-        status: rows[0].status,
-        firstName: rows[0].first_name,
-        lastName: rows[0].last_name,
-      },
-      invoiceCreated,
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error(err);
-    res.status(500).json({ error: 'Could not update tenant status' });
-  } finally {
-    client.release();
-  }
+    return { tenant: rows[0], invoiceCreated };
+  });
+
+  req.log.info(
+    {
+      event: 'tenant.status_changed',
+      tenantId: id,
+      status,
+      invoiceCreated: result.invoiceCreated,
+      adminId: req.user?.id,
+    },
+    'Tenant status changed'
+  );
+
+  res.json({
+    tenant: {
+      id: result.tenant.id,
+      email: result.tenant.email,
+      status: result.tenant.status,
+      firstName: result.tenant.first_name,
+      lastName: result.tenant.last_name,
+    },
+    invoiceCreated: result.invoiceCreated,
+  });
 });
 
 export default router;

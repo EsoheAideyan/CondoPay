@@ -52,6 +52,8 @@ export default function MaintenancePage() {
 
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
   const [loadError, setLoadError] = useState('');
+  /** Failed status change — shown above the list without hiding it */
+  const [updateError, setUpdateError] = useState('');
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -103,11 +105,20 @@ export default function MaintenancePage() {
   const updateStatus = async (id: string, status: MaintenanceStatus) => {
     if (!token) return;
     setUpdatingId(id);
+    setUpdateError('');
     try {
       await apiFetch(`/api/maintenance/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }, token);
+      loadRequests();
+    } catch (err) {
+      // Previously unhandled: the dropdown changed but nothing was saved,
+      // and the user got no feedback. Show why, and reload so the
+      // dropdown snaps back to the real saved status.
+      setUpdateError(
+        err instanceof ApiError ? err.message : 'Could not update request status'
+      );
       loadRequests();
     } finally {
       setUpdatingId(null);
@@ -254,6 +265,11 @@ export default function MaintenancePage() {
           {loadError && (
             <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
               {loadError}
+            </p>
+          )}
+          {!loadError && updateError && (
+            <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+              {updateError}
             </p>
           )}
           {!loadError && requests.length === 0 && (

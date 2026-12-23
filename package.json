@@ -4,6 +4,7 @@
   "private": true,
   "description": "CondoPay v2 — Tier 1 (building together)",
   "workspaces": [
+    "packages/*",
     "apps/*"
   ],
   "engines": {

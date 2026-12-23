@@ -6,6 +6,7 @@
 
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { unauthorized } from '../errors.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
@@ -13,10 +14,7 @@ const router = Router();
 router.use(requireAuth);
 
 router.get('/mine', async (req, res) => {
-  if (!req.user) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return;
-  }
+  if (!req.user) throw unauthorized();
 
   // Admin dashboard: all invoices across tenants
   if (req.user.role === 'admin') {
