@@ -9,29 +9,18 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt, { type SignOptions } from 'jsonwebtoken';
-import { pool } from '../db.js';
+import { pool, withTransaction } from '../db.js';
+import { env } from '../env.js';
+import { conflict, unauthorized } from '../errors.js';
+import { mapUser } from '../mappers.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { AuthUser, JwtPayload } from '../types.js';
+import { LoginSchema, RegisterSchema } from '../validation.js';
 
 const router = Router();
 
-function mapUser(row: Record<string, unknown>): AuthUser {
-  return {
-    id: row.id as string,
-    email: row.email as string,
-    role: row.role as AuthUser['role'],
-    status: row.status as AuthUser['status'],
-    firstName: row.first_name as string,
-    lastName: row.last_name as string,
-    phone: (row.phone as string) ?? null,
-  };
-}
-
 /** Create a signed JWT the client sends back on future requests. */
 function signToken(user: AuthUser): string {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error('JWT_SECRET is required');
-
   const payload: JwtPayload = {
     sub: user.id,
     email: user.email,
@@ -39,13 +28,15 @@ function signToken(user: AuthUser): string {
   };
 
   const options: SignOptions = {
-    expiresIn: (process.env.JWT_EXPIRES_IN ?? '7d') as SignOptions['expiresIn'],
+    expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
   };
-  return jwt.sign(payload, secret, options);
+  return jwt.sign(payload, env.JWT_SECRET, options);
 }
 
 // --- Register: tenant signup + building + lease in one transaction ---
 router.post('/register', async (req, res) => {
+  // Validates + cleans input (trimmed, lowercased email, numeric rent).
+  // Throws ZodError → 400 via the central error handler.
   const {
     email,
     password,
@@ -57,67 +48,29 @@ router.post('/register', async (req, res) => {
     monthlyRent,
     leaseStart,
     leaseEnd,
-  } = req.body ?? {};
+  } = RegisterSchema.parse(req.body);
 
-  if (
-    !email ||
-    !password ||
-    !firstName ||
-    !lastName ||
-    !buildingName ||
-    !unitNo ||
-    monthlyRent == null ||
-    !leaseStart ||
-    !leaseEnd
-  ) {
-    res.status(400).json({ error: 'Missing required fields' });
-    return;
-  }
+  // bcrypt with cost factor 10 — balances security vs speed.
+  // Hashed before the transaction so the DB connection isn't held during it.
+  const passwordHash = await bcrypt.hash(password, 10);
 
-  // Keep in sync with apps/web password checklist
-  if (password.length < 8) {
-    res.status(400).json({ error: 'Password must be at least 8 characters' });
-    return;
-  }
-  if (!/[a-zA-Z]/.test(password)) {
-    res.status(400).json({ error: 'Password must include at least one letter' });
-    return;
-  }
-  if (!/\d/.test(password)) {
-    res.status(400).json({ error: 'Password must include at least one number' });
-    return;
-  }
-  if (!/[^a-zA-Z0-9]/.test(password)) {
-    res.status(400).json({
-      error: 'Password must include at least one special character (e.g. !@#$)',
-    });
-    return;
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
+  // Any throw inside rolls back the whole signup (user + building + lease).
+  const user = await withTransaction(async (client) => {
     const existing = await client.query(
       'SELECT 1 FROM users WHERE email = $1',
-      [email.toLowerCase()]
+      [email]
     );
     if (existing.rows.length > 0) {
-      await client.query('ROLLBACK');
-      res.status(409).json({ error: 'Email already registered' });
-      return;
+      throw conflict('Email already registered');
     }
-
-    // bcrypt with cost factor 10 — balances security vs speed
-    const passwordHash = await bcrypt.hash(password, 10);
 
     const userResult = await client.query(
       `INSERT INTO users (email, password_hash, role, status, first_name, last_name, phone)
        VALUES ($1, $2, 'tenant', 'pending', $3, $4, $5)
        RETURNING id, email, role, status, first_name, last_name, phone`,
-      [email.toLowerCase(), passwordHash, firstName, lastName, phone ?? null]
+      [email, passwordHash, firstName, lastName, phone]
     );
-    const user = mapUser(userResult.rows[0]);
+    const created = mapUser(userResult.rows[0]);
 
     const buildingResult = await client.query(
       `INSERT INTO buildings (name) VALUES ($1) RETURNING id`,
@@ -128,50 +81,40 @@ router.post('/register', async (req, res) => {
       `INSERT INTO leases (tenant_id, building_id, unit_no, monthly_rent, lease_start, lease_end)
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [
-        user.id,
+        created.id,
         buildingResult.rows[0].id,
         unitNo,
-        Number(monthlyRent),
+        monthlyRent,
         leaseStart,
         leaseEnd,
       ]
     );
 
-    await client.query('COMMIT');
-    res.status(201).json({ user, token: signToken(user) });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error(err);
-    res.status(500).json({ error: 'Registration failed' });
-  } finally {
-    client.release();
-  }
+    return created;
+  });
+
+  req.log.info({ event: 'tenant.registered', userId: user.id }, 'Tenant registered');
+  res.status(201).json({ user, token: signToken(user) });
 });
 
 // --- Login: check email + password, return JWT ---
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body ?? {};
-  if (!email || !password) {
-    res.status(400).json({ error: 'Email and password are required' });
-    return;
-  }
+  const { email, password } = LoginSchema.parse(req.body);
 
   const { rows } = await pool.query(
     `SELECT id, email, password_hash, role, status, first_name, last_name, phone
      FROM users WHERE email = $1`,
-    [email.toLowerCase()]
+    [email]
   );
 
   if (rows.length === 0) {
     // Same message for wrong email or wrong password (don't leak which failed)
-    res.status(401).json({ error: 'Invalid email or password' });
-    return;
+    throw unauthorized('Invalid email or password');
   }
 
   const valid = await bcrypt.compare(password, rows[0].password_hash);
   if (!valid) {
-    res.status(401).json({ error: 'Invalid email or password' });
-    return;
+    throw unauthorized('Invalid email or password');
   }
 
   const user = mapUser(rows[0]);

@@ -117,7 +117,7 @@ If login fails with a network error:
 - **Root Directory:** leave empty (repo root)
 - **Build:** `npm install && npm run build -w @condopay/api`
 - **Start:** `npm run db:migrate -w @condopay/api && npm run start -w @condopay/api`
-- Env: `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`, `NODE_ENV=production`
+- Env: `DATABASE_URL`, `JWT_SECRET` (at least 32 random characters — the API refuses to start otherwise), `CORS_ORIGIN`, `NODE_ENV=production`
 
 > **Free tier note:** Render does not allow `preDeployCommand` on free web services. Migrations run at **startup** instead (safe — already-applied migrations are skipped).
 
@@ -150,3 +150,9 @@ If login fails with a network error:
 **Migrations failed on deploy** — Check Render deploy logs; run `npm run db:migrate -w @condopay/api` in Shell.
 
 **Build fails on Vercel** — Ensure Root Directory is `apps/web` and `VITE_API_URL` is set.
+
+**`Cannot find module '@condopay/shared'` on Vercel** — The web app imports the shared workspace package in `packages/shared`, outside `apps/web`. In Vercel → Project → Settings → Build & Deployment, make sure **"Include files outside the root directory in the Build Step"** is enabled.
+
+**API exits at startup with `Invalid environment configuration`** — The log lists exactly which variable is missing or invalid (e.g. `JWT_SECRET must be at least 32 characters`). Fix it in Render → Environment; Render redeploys automatically.
+
+**Tracing an error a user reported** — Error messages include a reference like `(ref: 3f9a1c2e)`. Search Render's logs for that text to find the full request log line, including the underlying error.
