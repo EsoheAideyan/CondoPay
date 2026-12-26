@@ -1,7 +1,7 @@
 /**
  * Auth routes: register, login, and current user.
  *
- * POST /register — create tenant account + lease (status: pending)
+ * POST /register — create tenant account + lease in a chosen building (status: pending)
  * POST /login    — verify password, return JWT
  * GET  /me       — return user from token (protected)
  */
@@ -11,7 +11,7 @@ import bcrypt from 'bcryptjs';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import { pool, withTransaction } from '../db.js';
 import { env } from '../env.js';
-import { conflict, unauthorized } from '../errors.js';
+import { badRequest, conflict, unauthorized } from '../errors.js';
 import { mapUser } from '../mappers.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { AuthUser, JwtPayload } from '../types.js';
@@ -43,7 +43,7 @@ router.post('/register', async (req, res) => {
     firstName,
     lastName,
     phone,
-    buildingName,
+    buildingId,
     unitNo,
     monthlyRent,
     leaseStart,
@@ -54,8 +54,18 @@ router.post('/register', async (req, res) => {
   // Hashed before the transaction so the DB connection isn't held during it.
   const passwordHash = await bcrypt.hash(password, 10);
 
-  // Any throw inside rolls back the whole signup (user + building + lease).
+  // Any throw inside rolls back the whole signup (user + lease).
   const user = await withTransaction(async (client) => {
+    // Tenants choose from admin-managed buildings (GET /api/buildings).
+    // FOR SHARE: the building can't be deleted mid-signup.
+    const building = await client.query(
+      'SELECT 1 FROM buildings WHERE id = $1 FOR SHARE',
+      [buildingId]
+    );
+    if (building.rows.length === 0) {
+      throw badRequest('Selected building does not exist');
+    }
+
     const existing = await client.query(
       'SELECT 1 FROM users WHERE email = $1',
       [email]
@@ -72,17 +82,12 @@ router.post('/register', async (req, res) => {
     );
     const created = mapUser(userResult.rows[0]);
 
-    const buildingResult = await client.query(
-      `INSERT INTO buildings (name) VALUES ($1) RETURNING id`,
-      [buildingName]
-    );
-
     await client.query(
       `INSERT INTO leases (tenant_id, building_id, unit_no, monthly_rent, lease_start, lease_end)
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [
         created.id,
-        buildingResult.rows[0].id,
+        buildingId,
         unitNo,
         monthlyRent,
         leaseStart,

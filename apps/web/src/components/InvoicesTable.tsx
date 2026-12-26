@@ -3,7 +3,7 @@ import type { Invoice } from '../types';
 
 const PAGE_SIZE = 10;
 
-type SortKey = 'due_date' | 'building_name' | 'unit_no' | 'amount' | 'status';
+type SortKey = 'due_date' | 'building_name' | 'unit_no' | 'amount' | 'balance_due' | 'status';
 type SortDir = 'asc' | 'desc';
 
 const STATUS_STYLES: Record<string, string> = {
@@ -19,6 +19,8 @@ function compareInvoices(a: Invoice, b: Invoice, key: SortKey): number {
       return new Date(a.due_date).getTime() - new Date(b.due_date).getTime();
     case 'amount':
       return Number(a.amount) - Number(b.amount);
+    case 'balance_due':
+      return Number(a.balance_due) - Number(b.balance_due);
     case 'building_name':
       return (a.building_name ?? '').localeCompare(b.building_name ?? '');
     case 'unit_no':
@@ -30,6 +32,24 @@ function compareInvoices(a: Invoice, b: Invoice, key: SortKey): number {
     default:
       return 0;
   }
+}
+
+function money(value: string | number) {
+  return `$${Number(value).toFixed(2)}`;
+}
+
+/** Open/overdue with some money received but not all of it. */
+function isPartiallyPaid(inv: Invoice) {
+  return (
+    (inv.status === 'open' || inv.status === 'overdue') &&
+    Number(inv.amount_paid) > 0 &&
+    Number(inv.balance_due) > 0
+  );
+}
+
+/** Admin can record a payment while something is still owed on a live invoice. */
+function canRecordPayment(inv: Invoice) {
+  return (inv.status === 'open' || inv.status === 'overdue') && Number(inv.balance_due) > 0;
 }
 
 function formatDate(iso: string) {
@@ -79,11 +99,14 @@ function SortableHeader({
 interface InvoicesTableProps {
   invoices: Invoice[];
   emptyMessage?: string;
+  /** When provided (admin view), adds a "Record payment" button per unpaid invoice. */
+  onRecordPayment?: (invoice: Invoice) => void;
 }
 
 export function InvoicesTable({
   invoices,
   emptyMessage = 'No invoices yet.',
+  onRecordPayment,
 }: InvoicesTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('due_date');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
@@ -133,7 +156,7 @@ export function InvoicesTable({
   return (
     <div className="mt-4">
       <div className="overflow-x-auto rounded-2xl border border-[#d9dce7] bg-white/50 shadow-sm dark:border-slate-600 dark:bg-slate-900/30">
-        <table className="w-full min-w-[560px] text-left text-sm">
+        <table className="w-full min-w-[720px] text-left text-sm">
         <caption className="sr-only">
           Rent invoices; click column headers to sort
         </caption>
@@ -167,6 +190,16 @@ export function InvoicesTable({
               direction={sortDir}
               onSort={handleSort}
             />
+            <th scope="col" className="px-4 py-3 font-medium">
+              Paid
+            </th>
+            <SortableHeader
+              label="Balance"
+              sortKey="balance_due"
+              activeKey={sortKey}
+              direction={sortDir}
+              onSort={handleSort}
+            />
             <SortableHeader
               label="Status"
               sortKey="status"
@@ -174,6 +207,11 @@ export function InvoicesTable({
               direction={sortDir}
               onSort={handleSort}
             />
+            {onRecordPayment && (
+              <th scope="col" className="px-4 py-3 font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -189,13 +227,30 @@ export function InvoicesTable({
                 </span>
               </td>
               <td className="px-4 py-3 text-[#263449] dark:text-slate-100">
-                {inv.unit_no ?? '—'}
+                <span className="block">{inv.unit_no ?? '—'}</span>
+                {inv.first_name && (
+                  <span className="text-xs text-[#60758e] dark:text-slate-400">
+                    {inv.first_name} {inv.last_name}
+                  </span>
+                )}
               </td>
               <td className="px-4 py-3 text-[#34445a] dark:text-slate-300">
                 {inv.building_name ?? '—'}
               </td>
               <td className="px-4 py-3 font-semibold text-[#2c5282] dark:text-[#a9c8ed]">
-                ${Number(inv.amount).toFixed(2)}
+                {money(inv.amount)}
+              </td>
+              <td className="px-4 py-3 text-[#34445a] dark:text-slate-300">
+                {money(inv.amount_paid)}
+              </td>
+              <td
+                className={`px-4 py-3 font-semibold ${
+                  Number(inv.balance_due) > 0
+                    ? 'text-[#263449] dark:text-white'
+                    : 'text-green-700 dark:text-green-400'
+                }`}
+              >
+                {money(inv.balance_due)}
               </td>
               <td className="px-4 py-3">
                 <span
@@ -205,7 +260,26 @@ export function InvoicesTable({
                 >
                   {inv.status}
                 </span>
+                {isPartiallyPaid(inv) && (
+                  <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
+                    Partially paid
+                  </span>
+                )}
               </td>
+              {onRecordPayment && (
+                <td className="px-4 py-3 text-right">
+                  {canRecordPayment(inv) && (
+                    <button
+                      type="button"
+                      onClick={() => onRecordPayment(inv)}
+                      aria-label={`Record payment for ${inv.period_label}, unit ${inv.unit_no ?? ''}`}
+                      className="whitespace-nowrap rounded-full border border-[#2c5282] px-3 py-1 text-xs font-medium text-[#2c5282] hover:bg-[#2c5282] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2c5282] dark:border-[#a9c8ed] dark:text-[#a9c8ed] dark:hover:bg-[#a9c8ed] dark:hover:text-slate-900"
+                    >
+                      Record payment
+                    </button>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

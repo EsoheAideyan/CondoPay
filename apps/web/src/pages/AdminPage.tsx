@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppLayout, inputClassName } from '../components/AppLayout';
+import { BuildingsPanel } from '../components/BuildingsPanel';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
 import { filterTenants } from '../lib/searchTenants';
@@ -247,6 +248,8 @@ export default function AdminPage() {
           </tbody>
         </table>
       </div>
+
+      <BuildingsPanel />
     </AppLayout>
   );
 }

@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { inputClassName, labelClassName } from '../components/AppLayout';
 import { PasswordField } from '../components/PasswordField';
@@ -6,12 +6,13 @@ import { SereneBackground } from '../components/SereneBackground';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { ZoomControls } from '../components/ZoomControls';
 import { useAuth } from '../context/AuthContext';
-import { ApiError } from '../lib/api';
+import { ApiError, apiFetch } from '../lib/api';
 import {
   getPasswordChecks,
   isPasswordValid,
   PASSWORD_RULES,
 } from '../lib/passwordRules';
+import type { Building } from '../types';
 
 interface LeaseDateFieldProps {
   id: 'leaseStart' | 'leaseEnd';
@@ -60,14 +61,28 @@ export default function RegisterPage() {
     firstName: '',
     lastName: '',
     phone: '',
-    buildingName: '',
+    buildingId: '',
     unitNo: '',
     monthlyRent: '',
     leaseStart: '',
     leaseEnd: '',
   });
 
-  if (user) return <Navigate to="/dashboard" replace />;
+  // Buildings are managed by admins; tenants pick theirs from this list.
+  const [buildings, setBuildings] = useState<Building[]>([]);
+  const [buildingsLoading, setBuildingsLoading] = useState(true);
+  const [buildingsError, setBuildingsError] = useState('');
+
+  useEffect(() => {
+    apiFetch<{ buildings: Building[] }>('/api/buildings')
+      .then((data) => setBuildings(data.buildings))
+      .catch((err) =>
+        setBuildingsError(
+          err instanceof ApiError ? err.message : 'Could not load buildings'
+        )
+      )
+      .finally(() => setBuildingsLoading(false));
+  }, []);
 
   const update = (key: string, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -86,7 +101,8 @@ export default function RegisterPage() {
     form.confirmPassword.length > 0 &&
     form.password !== form.confirmPassword;
 
-  const canSubmit = passwordReady && passwordsMatch && !loading;
+  const canSubmit =
+    passwordReady && passwordsMatch && !loading && buildings.length > 0;
 
   const handlePasswordChange = (value: string) => {
     setForm((f) => {
@@ -124,15 +140,37 @@ export default function RegisterPage() {
     }
   };
 
-  const fields = [
+  // All hooks above run on every render; redirect only after them
+  // (returning before a hook breaks React's rules of hooks).
+  if (user) return <Navigate to="/dashboard" replace />;
+
+  const personalFields = [
     ['firstName', 'First name', 'text'],
     ['lastName', 'Last name', 'text'],
     ['email', 'Email', 'email'],
     ['phone', 'Phone', 'tel'],
-    ['buildingName', 'Building name', 'text'],
+  ] as const;
+
+  const leaseFields = [
     ['unitNo', 'Unit number', 'text'],
     ['monthlyRent', 'Monthly rent', 'number'],
   ] as const;
+
+  const renderField = ([key, label, type]: readonly [string, string, string]) => (
+    <div key={key}>
+      <label htmlFor={key} className={labelClassName}>
+        {label}
+      </label>
+      <input
+        id={key}
+        type={type}
+        required
+        className={inputClassName}
+        value={form[key as keyof typeof form]}
+        onChange={(e) => update(key, e.target.value)}
+      />
+    </div>
+  );
 
   return (
     <div className="relative min-h-svh overflow-x-hidden bg-[#f8f7fb] text-[#24364b] dark:bg-[#101827] dark:text-slate-100">
@@ -164,24 +202,47 @@ export default function RegisterPage() {
           )}
 
           <form onSubmit={handleSubmit} className="mt-6 grid gap-3 sm:grid-cols-2">
-            {fields.map(([key, label, type]) => (
-              <div
-                key={key}
-                className={key === 'buildingName' ? 'sm:col-span-2' : ''}
+            {personalFields.map(renderField)}
+
+            <div className="sm:col-span-2">
+              <label htmlFor="buildingId" className={labelClassName}>
+                Building
+              </label>
+              <select
+                id="buildingId"
+                required
+                disabled={buildingsLoading || buildings.length === 0}
+                className={inputClassName}
+                value={form.buildingId}
+                onChange={(e) => update('buildingId', e.target.value)}
+                aria-describedby={
+                  buildingsError || (!buildingsLoading && buildings.length === 0)
+                    ? 'building-help'
+                    : undefined
+                }
               >
-                <label htmlFor={key} className={labelClassName}>
-                  {label}
-                </label>
-                <input
-                  id={key}
-                  type={type}
-                  required
-                  className={inputClassName}
-                  value={form[key as keyof typeof form]}
-                  onChange={(e) => update(key, e.target.value)}
-                />
-              </div>
-            ))}
+                <option value="">
+                  {buildingsLoading ? 'Loading buildings…' : 'Select your building'}
+                </option>
+                {buildings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              {(buildingsError || (!buildingsLoading && buildings.length === 0)) && (
+                <p
+                  id="building-help"
+                  role="alert"
+                  className="mt-1 text-sm text-amber-700 dark:text-amber-300"
+                >
+                  {buildingsError ||
+                    'No buildings are available yet. Please contact your property manager.'}
+                </p>
+              )}
+            </div>
+
+            {leaseFields.map(renderField)}
 
             <LeaseDateField
               id="leaseStart"

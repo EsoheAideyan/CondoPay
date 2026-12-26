@@ -39,7 +39,9 @@ export async function apiFetch<T>(
     });
   } catch {
     throw new ApiError(
-      `Cannot reach the API at ${API_URL}. Start it with: npm run dev:api`,
+      import.meta.env.DEV
+        ? `Cannot reach the API at ${API_URL}. Start it with: npm run dev:api`
+        : "We couldn't reach the CondoPay server. Please try again shortly :)",
       0
     );
   }

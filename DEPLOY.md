@@ -78,6 +78,7 @@ For preview deployments, you can also add:
 | Key | Value |
 |-----|--------|
 | `CORS_ORIGINS` | `https://condopay-git-main-yourname.vercel.app` |
+| `CORS_ORIGIN_PATTERN` | *(optional)* `^https://condo-pay-web-(git-[a-z0-9-]+\|[a-z0-9]+)-<your-team>\.vercel\.app$` — allows Vercel preview URLs. Must start with `^` and end with `$`. |
 
 (comma-separated, no spaces)
 

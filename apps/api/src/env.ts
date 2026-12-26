@@ -34,6 +34,20 @@ const EnvSchema = z.object({
   JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
   CORS_ORIGIN: optionalText,
   CORS_ORIGINS: optionalText,
+  CORS_ORIGIN_PATTERN: optionalText
+    .refine((v) => {
+      if (!v) return true;
+      try {
+        new RegExp(v);
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'must be a valid regular expression')
+    .refine(
+      (v) => !v || (v.startsWith('^') && v.endsWith('$')),
+      'must start with ^ and end with $ (match the whole origin)'
+    ),
   PGSSLMODE: optionalText,
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])

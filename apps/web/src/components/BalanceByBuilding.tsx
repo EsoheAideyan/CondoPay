@@ -9,8 +9,9 @@ interface BuildingBalance {
   overdueCount: number;
 }
 
+/** Still owes money: open/overdue with a balance left after payments. */
 function isDue(inv: Invoice) {
-  return inv.status === 'open' || inv.status === 'overdue';
+  return (inv.status === 'open' || inv.status === 'overdue') && Number(inv.balance_due) > 0;
 }
 
 function groupBalanceByBuilding(invoices: Invoice[]): BuildingBalance[] {
@@ -26,7 +27,8 @@ function groupBalanceByBuilding(invoices: Invoice[]): BuildingBalance[] {
       openCount: 0,
       overdueCount: 0,
     };
-    existing.amount += Number(inv.amount);
+    // What's actually still owed, not the full invoice amount (partial payments)
+    existing.amount += Number(inv.balance_due);
     if (inv.status === 'open') existing.openCount += 1;
     if (inv.status === 'overdue') existing.overdueCount += 1;
     if (inv.unit_no && !existing.units.includes(inv.unit_no)) {
@@ -102,7 +104,7 @@ export function BalanceByBuilding({ invoices }: BalanceByBuildingProps) {
       )}
 
       <p className="text-xs text-[#60758e] dark:text-slate-400">
-        Based on open and overdue invoices. Stripe payments — Tier 2.
+        Remaining balance on open and overdue invoices, after payments received.
       </p>
     </div>
   );

@@ -124,7 +124,8 @@ export const RegisterSchema = body(
       .max(30, 'Phone must be at most 30 characters')
       .nullish()
       .transform((v) => v || null),
-    buildingName: requiredText('Building name', 120, MISSING_REGISTER),
+    // Chosen from GET /api/buildings — registration no longer creates buildings
+    buildingId: z.uuid({ error: missingOr(MISSING_REGISTER, 'Select a valid building') }),
     unitNo: requiredText('Unit number', 20, MISSING_REGISTER),
     monthlyRent: moneyAmount('Monthly rent', MISSING_REGISTER),
     leaseStart: isoDate('Lease start', MISSING_REGISTER),
@@ -150,6 +151,45 @@ export const LoginSchema = body(
       .max(PASSWORD_MAX_LENGTH, `Password must be at most ${PASSWORD_MAX_LENGTH} characters`),
   },
   MISSING_LOGIN
+);
+
+// ---------- Buildings ----------
+
+export const BUILDING_NAME_MAX = 120;
+
+/**
+ * Canonical building name: trimmed, inner whitespace collapsed to one space.
+ * Must match the normalization in migration 003 so the case-insensitive
+ * unique index treats "Sunset  Condos" and "sunset condos" as the same.
+ */
+export const normalizeBuildingName = (name: string) => name.trim().replace(/\s+/g, ' ');
+
+export const CreateBuildingSchema = body(
+  {
+    name: requiredText('Building name', BUILDING_NAME_MAX, 'Building name is required').transform(
+      normalizeBuildingName
+    ),
+  },
+  'Building name is required'
+);
+
+// ---------- Payments ----------
+
+export const PAYMENT_NOTE_MAX = 500;
+
+/** Admin records a manual payment (cash / cheque / e-Transfer received). */
+export const RecordManualPaymentSchema = body(
+  {
+    amount: moneyAmount('Amount', 'Amount is required'),
+    // Optional: blank or missing is stored as NULL
+    note: z
+      .string({ error: 'Note must be text' })
+      .trim()
+      .max(PAYMENT_NOTE_MAX, `Note must be at most ${PAYMENT_NOTE_MAX} characters`)
+      .nullish()
+      .transform((v) => v || null),
+  },
+  'Amount is required'
 );
 
 // ---------- Shared ----------

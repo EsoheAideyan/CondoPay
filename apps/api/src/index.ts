@@ -17,8 +17,10 @@ import { errorHandler, notFoundHandler } from './errors.js';
 import { logger } from './logger.js';
 import { apiLimiter, loginLimiter, registerLimiter } from './middleware/rateLimit.js';
 import authRoutes from './routes/auth.js';
+import buildingRoutes from './routes/buildings.js';
 import tenantRoutes from './routes/tenants.js';
 import invoiceRoutes from './routes/invoices.js';
+import paymentRoutes from './routes/payments.js';
 import maintenanceRoutes from './routes/maintenance.js';
 
 const app = express();
@@ -77,7 +79,7 @@ app.use(
 // serves JSON, so helmet's defaults apply cleanly.
 app.use(helmet());
 
-// Comma-separated in production, e.g. https://condopay.vercel.app,https://condopay-*.vercel.app
+// Exact origins (production site + local dev). CORS_ORIGINS is comma-separated.
 const corsOrigins = new Set(
   [
     'http://localhost:5173',
@@ -89,13 +91,22 @@ const corsOrigins = new Set(
     .filter(Boolean)
 );
 
+// Optional pattern for Vercel preview URLs (validated at startup in env.ts)
+const corsOriginPattern = env.CORS_ORIGIN_PATTERN
+  ? new RegExp(env.CORS_ORIGIN_PATTERN)
+  : undefined;
+
+
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || corsOrigins.has(origin)) {
+      // No Origin header = not a browser cross-site request (curl, health checks)
+      if (!origin || corsOrigins.has(origin) || corsOriginPattern?.test(origin)) {
         callback(null, true);
         return;
       }
+      // Helps troubleshoot "Cannot reach the API" reports from a new URL
+      logger.warn({ origin }, 'CORS: origin not allowed');
       callback(null, false);
     },
     // Let browser JS read the request id from cross-origin responses
@@ -127,11 +138,17 @@ app.get('/health', async (_req, res) => {
 // Auth: /api/auth/register, /api/auth/login, /api/auth/me
 app.use('/api/auth', authRoutes);
 
+// Buildings: GET /api/buildings (public list), POST /api/buildings (admin)
+app.use('/api/buildings', buildingRoutes);
+
 // Admin: /api/tenants, /api/tenants/:id/status
 app.use('/api/tenants', tenantRoutes);
 
-// Invoices: /api/invoices/mine
+// Invoices: GET /mine, GET /:id, POST /:id/payments (admin)
 app.use('/api/invoices', invoiceRoutes);
+
+// Payments: GET /api/payments/mine
+app.use('/api/payments', paymentRoutes);
 
 // Maintenance: /api/maintenance/mine, POST /, PATCH /:id/status
 app.use('/api/maintenance', maintenanceRoutes);

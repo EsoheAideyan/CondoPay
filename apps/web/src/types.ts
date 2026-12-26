@@ -19,8 +19,30 @@ export interface Invoice {
   due_date: string;
   status: string;
   period_label: string;
+  /** Sum of succeeded payments, e.g. "400.00" (computed by the API) */
+  amount_paid: string;
+  /** amount - amount_paid, e.g. "600.00" */
+  balance_due: string;
   building_name?: string;
   unit_no?: string;
+  /** Admin view only */
+  tenant_email?: string;
+  first_name?: string;
+  last_name?: string;
+}
+
+export type PaymentMethod = 'stripe' | 'paypal' | 'interac' | 'manual';
+export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'refunded';
+
+export interface Payment {
+  id: string;
+  amount: string;
+  currency: string;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  providerReference: string | null;
+  failureReason: string | null;
+  createdAt: string;
 }
 
 export type MaintenanceStatus = 'open' | 'in_progress' | 'resolved' | 'cancelled';
@@ -41,6 +63,12 @@ export interface MaintenanceRequest {
   tenantFirstName: string | null;
   tenantLastName: string | null;
   tenantEmail: string | null;
+}
+
+/** Admin-managed building (GET /api/buildings) */
+export interface Building {
+  id: string;
+  name: string;
 }
 
 export interface TenantRow {
