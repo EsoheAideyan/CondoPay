@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppLayout } from '../components/AppLayout';
 import { BalanceByBuilding } from '../components/BalanceByBuilding';
 import { InvoicesTable } from '../components/InvoicesTable';
+import { RecordPaymentDialog } from '../components/RecordPaymentDialog';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import type { Invoice } from '../types';
@@ -10,13 +11,24 @@ export default function DashboardPage() {
   const { user, token } = useAuth();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [error, setError] = useState('');
+  // Admin only: invoice currently open in the "Record payment" dialog
+  const [paying, setPaying] = useState<Invoice | null>(null);
+  const [notice, setNotice] = useState('');
+  const isAdmin = user?.role === 'admin';
 
-  useEffect(() => {
+  const loadInvoices = useCallback(() => {
     if (!token) return;
     apiFetch<{ invoices: Invoice[] }>('/api/invoices/mine', {}, token)
-      .then((data) => setInvoices(data.invoices))
+      .then((data) => {
+        setInvoices(data.invoices);
+        setError('');
+      })
       .catch(() => setError('Could not load invoices'));
-  }, [token, user?.status]);
+  }, [token]);
+
+  useEffect(() => {
+    loadInvoices();
+  }, [loadInvoices, user?.status]);
 
   return (
     <AppLayout title="Dashboard" showUserMeta showAppNav showAdminLink>
@@ -61,9 +73,38 @@ export default function DashboardPage() {
               {error}
             </p>
           )}
-          {!error && <InvoicesTable invoices={invoices} />}
+          {notice && (
+            <p role="status" className="mt-2 text-sm text-green-700 dark:text-green-400">
+              {notice}
+            </p>
+          )}
+          {!error && (
+            <InvoicesTable
+              invoices={invoices}
+              onRecordPayment={
+                isAdmin
+                  ? (inv) => {
+                      setNotice('');
+                      setPaying(inv);
+                    }
+                  : undefined
+              }
+            />
+          )}
         </section>
       </div>
+
+      {paying && (
+        <RecordPaymentDialog
+          invoice={paying}
+          onClose={() => setPaying(null)}
+          onRecorded={(message) => {
+            setPaying(null);
+            setNotice(message);
+            loadInvoices();
+          }}
+        />
+      )}
     </AppLayout>
   );
 }

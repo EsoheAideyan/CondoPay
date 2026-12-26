@@ -79,6 +79,22 @@ async function main() {
   await client.query('BEGIN');
   try {
     // Delete only records owned by demo users so manual registrations stay intact.
+    // Payments (and their history) must go before invoices: payments.invoice_id
+    // and payment_events.payment_id are ON DELETE RESTRICT (migration 004).
+    const demoInvoiceIds = `
+      SELECT i.id
+      FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN users u ON u.id = l.tenant_id
+      WHERE u.email LIKE $1`;
+    await client.query(
+      `DELETE FROM payment_events
+       WHERE payment_id IN (SELECT id FROM payments WHERE invoice_id IN (${demoInvoiceIds}))`,
+      [`%${DEMO_DOMAIN}`]
+    );
+    await client.query(`DELETE FROM payments WHERE invoice_id IN (${demoInvoiceIds})`, [
+      `%${DEMO_DOMAIN}`,
+    ]);
     await client.query(
       `
       DELETE FROM invoices
@@ -102,17 +118,17 @@ async function main() {
       [`%${DEMO_DOMAIN}`]
     );
     await client.query(`DELETE FROM users WHERE email LIKE $1`, [`%${DEMO_DOMAIN}`]);
-    await client.query(
-      `DELETE FROM buildings b
-       WHERE b.name = ANY($1)
-         AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.building_id = b.id)`,
-      [BUILDINGS]
-    );
 
+    // Buildings are shared with real tenants and names are unique
+    // (case-insensitive, migration 003), so reuse an existing building
+    // instead of inserting a duplicate. The no-op DO UPDATE keeps the
+    // existing spelling and still returns the id.
     const buildingIds: string[] = [];
     for (const name of BUILDINGS) {
       const r = await client.query<{ id: string }>(
-        `INSERT INTO buildings (name) VALUES ($1) RETURNING id`,
+        `INSERT INTO buildings (name) VALUES ($1)
+         ON CONFLICT ((lower(name))) DO UPDATE SET name = buildings.name
+         RETURNING id`,
         [name]
       );
       buildingIds.push(r.rows[0].id);
@@ -169,6 +185,22 @@ async function main() {
               'paid',
               to_char(date_trunc('month', CURRENT_DATE) - INTERVAL '1 month', 'FMMonth YYYY'))`,
           [leaseResult.rows[0].id, rent]
+        );
+
+        // Every 'paid' invoice needs a payment behind it, otherwise its computed
+        // balance would show the full amount owing. Dated on the due date.
+        await client.query(
+          `WITH paid AS (
+             INSERT INTO payments (invoice_id, amount, method, status, created_at, updated_at)
+             SELECT id, amount, 'manual', 'succeeded', due_date::timestamptz, due_date::timestamptz
+             FROM invoices
+             WHERE lease_id = $1 AND status = 'paid'
+             RETURNING id, created_at
+           )
+           INSERT INTO payment_events (payment_id, from_status, to_status, source, note, created_at)
+           SELECT id, NULL, 'succeeded', 'system', 'Demo data: seeded payment', created_at
+           FROM paid`,
+          [leaseResult.rows[0].id]
         );
       }
 
